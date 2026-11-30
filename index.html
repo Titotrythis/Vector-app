@@ -341,6 +341,41 @@
   .perf-pct{font-family:'Fraunces';font-weight:600;font-size:16px;color:var(--ink);min-width:48px;text-align:right;flex-shrink:0;}
   .perf-legend span{display:flex;align-items:center;gap:5px;}
 
+
+  /* Read-only task card (calendar) */
+  .cv-panel .row-btn{all:unset;box-sizing:border-box;width:100%;display:flex;align-items:center;gap:12px;font-size:13px;padding:9px 10px;border-top:1px solid #E6DFCF;cursor:pointer;border-radius:8px;}
+  .cv-panel .row-btn .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .cv-panel .row-btn .m{font-size:11.5px;color:#97968D;white-space:nowrap;}
+  .cv-panel .row-btn .who{color:#97968D;flex-shrink:0;}
+  .cv-panel .row-btn .go{font-size:16px;color:#C7BCA2;}
+  .cv-panel .row-btn:hover,.cv-panel .row-btn:focus-visible{background:#F6F2E8;box-shadow:inset 0 0 0 1.5px #C7BCA2;}
+  .cv-panel .row-btn:hover .go,.cv-panel .row-btn:focus-visible .go{color:#62636B;}
+  .view-card .vc-title{font-size:20px;font-weight:600;line-height:1.25;padding:2px 0;}
+  .view-card .vc-faint{font-size:12px;color:var(--ink-faint);}
+  .view-card .vc-pri{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;background:var(--surface-alt);color:var(--ink-soft);border-radius:999px;padding:4px 10px;}
+  .view-card .vc-pri i{width:9px;height:9px;border-radius:50%;display:inline-block;}
+  .view-card .vc-ro{display:inline-block;margin-top:10px;font-size:11.5px;font-weight:600;color:var(--ink-soft);background:var(--line);border-radius:8px;padding:5px 10px;}
+  .view-card .vc-stats{display:flex;gap:10px;margin-top:16px;}
+  .view-card .vc-stats>div{flex:1;background:var(--surface-alt);border-radius:12px;padding:12px 14px;}
+  .view-card .vc-stats span{display:block;font-size:11.5px;color:var(--ink-faint);}
+  .view-card .vc-stats b{font-size:22px;font-weight:600;}
+  .view-card .vc-body{font-size:13.5px;}
+  .view-card .vc-chips{display:flex;flex-wrap:wrap;gap:6px;}
+  .view-card .vc-chips span{background:var(--surface-alt);border-radius:999px;padding:4px 10px;font-size:12px;}
+  .view-card .vc-sub{display:flex;align-items:center;gap:10px;padding:5px 0;font-size:13.5px;}
+  .view-card .vc-sub.done span:last-child{color:var(--ink-soft);text-decoration:line-through;}
+  .view-card .vc-box{width:18px;height:18px;border-radius:5px;border:1.5px solid var(--line-strong);flex:none;display:flex;align-items:center;justify-content:center;font-size:12px;color:#fff;}
+  .view-card .vc-box.on{background:var(--done);border-color:var(--done);}
+  .view-card .vc-notes{background:var(--surface-alt);border-radius:10px;padding:12px 14px;font-size:13.5px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;}
+  .view-card .vc-tl{position:relative;padding-left:22px;display:flex;flex-direction:column;gap:14px;}
+  .view-card .vc-tl:before{content:"";position:absolute;left:5px;top:6px;bottom:6px;width:2px;background:var(--line);}
+  .view-card .ev{position:relative;font-size:13px;line-height:1.45;}
+  .view-card .ev i{position:absolute;left:-22px;top:4px;width:12px;height:12px;border-radius:50%;background:var(--surface);border:2px solid var(--line-strong);box-sizing:border-box;}
+  .view-card .ev.prog i{border-color:var(--progress);}
+  .view-card .ev.susp i{border-color:var(--suspended);}
+  .view-card .ev.done i{border-color:var(--done);background:var(--done);}
+  .view-card .ev.del i{border-color:var(--danger);}
+  .view-card .ev .why{font-style:italic;color:var(--ink-soft);overflow-wrap:anywhere;}
   .overlay{position:fixed;inset:0;background:rgba(35,32,26,0.42);display:flex;align-items:flex-end;justify-content:center;z-index:50;}
   .overlay.center{align-items:center;justify-content:center;}
   .modal{background:var(--surface);width:100%;max-width:520px;border-radius:20px 20px 0 0;padding:20px 20px calc(20px + env(safe-area-inset-bottom));max-height:88vh;overflow-y:auto;scrollbar-width:none;-ms-overflow-style:none;}
@@ -504,6 +539,7 @@
   let chartSelected = null;
   let trendSel = {};
   let openTaskId = null;
+  let viewTaskId = null;   // read-only card opened from the calendar
   let pendingAction = null;
   let selectedSummaryDay = null;
   let tickHandle = null;
@@ -982,7 +1018,11 @@
   }
   async function beginWork(id){
     const t = getTask(id); if(!t || t.status!=='todo') return;
-    await runMutation(()=> sb.from('tasks').update({ status:'progress', timer_running:true, timer_started_at:new Date().toISOString() }).eq('id', id), ['tasks']);
+    await runMutation(async ()=>{
+      const res = await sb.from('tasks').update({ status:'progress', timer_running:true, timer_started_at:new Date().toISOString() }).eq('id', id);
+      if(!res.error) await sb.from('audit_log').insert({ task_id:id, task_title:t.title, action:'begin', reason:'Work started', user_id: currentUserId() });
+      return res;
+    }, ['tasks','audit']);
   }
   async function markDoneManually(id){
     const t = getTask(id); if(!t || t.status==='done') return;
@@ -1264,8 +1304,9 @@
   }
   // Previews for image attachments use short-lived private links, fetched once per hour.
   async function ensureAttachmentThumbs(){
-    if(!openTaskId || attThumbLoading) return;
-    const imgs = attachmentsForTask(openTaskId).filter(a=>a.mimeType.startsWith('image/'));
+    const thumbTaskId = openTaskId || viewTaskId;
+    if(!thumbTaskId || attThumbLoading) return;
+    const imgs = attachmentsForTask(thumbTaskId).filter(a=>a.mimeType.startsWith('image/'));
     const now = Date.now();
     const need = imgs.filter(a=>!attThumbs[a.id] || attThumbs[a.id].exp < now + 60000);
     if(need.length){
@@ -1285,7 +1326,7 @@
       if(el && th && el.getAttribute('src') !== th.url) el.setAttribute('src', th.url);
     });
   }
-  function renderAttTile(t, a){
+  function renderAttTile(t, a, readOnly){
     const isImg = a.mimeType.startsWith('image/');
     const th = attThumbs[a.id];
     const icon = isImg
@@ -1295,7 +1336,9 @@
     const date = a.createdAt ? new Date(a.createdAt).toLocaleDateString('en-GB',{day:'numeric',month:'short'}) : '';
     const name = escapeHtml(cleanFileName(a.fileName));
     const canRm = canRemoveAttachment(t, a);
-    const actions = attConfirmId===a.id
+    const actions = readOnly
+      ? `<button type="button" class="att-link" data-att-open="${escapeAttr(a.id)}">Open</button>`
+      : attConfirmId===a.id
       ? `<span class="att-confirm">Remove? <button type="button" class="att-link danger" data-att-remove-yes="${escapeAttr(a.id)}">Yes</button><button type="button" class="att-link" data-att-remove-no>No</button></span>`
       : `<button type="button" class="att-link" data-att-open="${escapeAttr(a.id)}">Open</button>${canRm ? `<button type="button" class="att-link danger" data-att-remove="${escapeAttr(a.id)}" aria-label="Remove ${name}">Remove</button>` : ''}`;
     return `
@@ -1406,7 +1449,7 @@
   function longestStreak(){ return longestStreakOf(activeDaysSet()); }
 
   function latestCaption(taskId){
-    const entries = state.auditLog.filter(e=>e.taskId===taskId && e.action!=='delete');
+    const entries = state.auditLog.filter(e=>e.taskId===taskId && e.action!=='delete' && e.action!=='begin');
     if(entries.length===0) return null;
     const last = entries[entries.length-1];
     const verbPast = {suspend:'Suspended', resume:'Resumed', reopen:'Reopened', restore:'Restored'}[last.action] || last.action;
@@ -1733,13 +1776,13 @@
         ${view==='dashboard' ? renderDashboard() : ''}
       </main>
       ${isPhone ? renderTabbar() : ''}
-      ${pendingExpunge ? renderExpungeDialog() : (pendingAction ? renderActionDialog() : (openTaskId ? renderModal(getTask(openTaskId)) : ''))}
+      ${pendingExpunge ? renderExpungeDialog() : (pendingAction ? renderActionDialog() : (openTaskId ? renderModal(getTask(openTaskId)) : (viewTaskId ? renderTaskView(findAnyTask(viewTaskId)) : '')))}
       ${futurePickerOpen ? renderFuturePicker() : ''}
       ${unitPickerOpen ? renderUnitPicker() : ''}
       ${renderAvatarModal()}
     `;
     bindEvents();
-    if(!openTaskId){ attConfirmId = null; attMessages = {}; } else ensureAttachmentThumbs();
+    if(!openTaskId && !viewTaskId){ attConfirmId = null; attMessages = {}; } else ensureAttachmentThumbs();
     if(view==='calendar') fitCalendarHeight();
     fitScrollLists();
     ensureTicking();
@@ -2290,9 +2333,109 @@
     <div class="cv-panel" role="region" aria-live="polite" aria-label="Tasks completed on ${escapeAttr(label)}">
       <div class="ttl">${escapeHtml(label)} \u00B7 ${tasks.length} ${tasks.length===1?'task':'tasks'} completed</div>
       ${tasks.length===0 ? `<div class="row" style="color:#97968D;">No tasks completed this day.</div>` : tasks.map(t=>`
-      <div class="row"><span>${escapeHtml(t.title)}</span><span>${escapeHtml(t.completedBy||'Unknown')}</span></div>`).join('')}
+      <button type="button" class="row row-btn" data-view-task="${escapeAttr(t.id)}" aria-label="View ${escapeAttr(t.title)}"><span class="t">${escapeHtml(t.title)}</span><span class="m">${escapeHtml(taskHint(t))}</span><span class="who">${escapeHtml(t.completedBy||'Unknown')}</span><span class="go" aria-hidden="true">&rsaquo;</span></button>`).join('')}
     </div>`;
   }
+
+
+  /* ---------------- Read-only task card (opened from the calendar day panel) ---------------- */
+  function findAnyTask(id){ return state.tasks.find(t=>t.id===id) || state.trash.find(t=>t.id===id); }
+  function taskHint(t){
+    const bits = [];
+    if(t.subtasks.length) bits.push(`${t.subtasks.filter(x=>x.done).length}/${t.subtasks.length}`);
+    const n = attachmentsReady ? attachmentsForTask(t.id).length : 0;
+    if(n) bits.push(`${n} ${n===1?'file':'files'}`);
+    return bits.join(' · ');
+  }
+  function fmtWorked(ms){
+    const m = Math.round(ms/60000);
+    if(m < 1) return ms > 0 ? 'Under 1m' : '0m';
+    const h = Math.floor(m/60), mm = m%60;
+    return h>0 ? `${h}h ${mm}m` : `${mm}m`;
+  }
+  function fmtStamp(iso){
+    const d = new Date(iso);
+    return d.toLocaleDateString('en-GB',{weekday:'short', day:'numeric', month:'short'}) + ', ' + d.toLocaleTimeString('en-GB',{hour:'2-digit', minute:'2-digit'});
+  }
+  // Everything that happened to a task, oldest first, from the task itself and the activity log.
+  function taskTimeline(t){
+    const ev = [];
+    if(t.createdAt) ev.push({ ts:t.createdAt, kind:'created', who:t.createdBy });
+    state.auditLog.filter(e=>e.taskId===t.id).forEach(e=>{
+      if(['begin','suspend','resume','reopen','delete','restore'].includes(e.action)) ev.push({ ts:e.timestamp, kind:e.action, who:e.username, reason: e.action==='begin' ? '' : e.reason });
+    });
+    if(t.completedAt) ev.push({ ts:t.completedAt, kind:'completed', who:t.completedBy });
+    ev.sort((a,b)=>new Date(a.ts)-new Date(b.ts));
+    // how long each stretch lasted, where the previous event is known
+    ev.forEach((e,i)=>{
+      const prev = ev[i-1];
+      if(!prev) return;
+      const gap = new Date(e.ts) - new Date(prev.ts);
+      if(e.kind==='resume' && prev.kind==='suspend') e.note = `after ${fmtWorked(gap)} suspended`;
+      else if(e.kind==='suspend' && ['begin','resume','reopen'].includes(prev.kind)) e.note = `after ${fmtWorked(gap)} of work`;
+    });
+    return ev;
+  }
+  const TL_STYLE = {
+    created:{label:'Created', cls:''}, begin:{label:'Started', cls:'prog'}, suspend:{label:'Suspended', cls:'susp'},
+    resume:{label:'Resumed', cls:'prog'}, reopen:{label:'Reopened', cls:'prog'}, completed:{label:'Completed', cls:'done'},
+    delete:{label:'Moved to Trash', cls:'del'}, restore:{label:'Restored', cls:''}
+  };
+  function renderTaskView(t){
+    if(!t) return '';
+    const ms = state.milestones.find(m=>m.id===t.milestoneId);
+    const project = ms ? state.projects.find(p=>p.id===ms.projectId) : null;
+    const shares = sharesForTask(t.id);
+    const files = attachmentsReady ? attachmentsForTask(t.id) : [];
+    const subDone = t.subtasks.filter(s=>s.done).length;
+    const pri = t.priority || 'low';
+    const timeline = taskTimeline(t);
+    const dayLbl = niceDayLabel(t.day).label;
+    return `
+    <div class="overlay" data-view-overlay>
+      <div class="modal view-card" data-stop role="dialog" aria-modal="true" aria-label="${escapeAttr(t.title)}">
+        <div class="modal-head">
+          <div class="vc-title serif">${escapeHtml(t.title)}</div>
+          <button class="icon-btn" data-view-close aria-label="Close">${ICONS.x}</button>
+        </div>
+        <div class="status-line">
+          <span class="status-chip ${t.status}">${statusLabel(t.status)}</span>
+          <span class="vc-pri"><i style="background:${priorityColor(pri)}"></i>${escapeHtml(priorityLabel(pri))}</span>
+          ${t.completedAt ? `<span class="vc-faint">Completed ${escapeHtml(fmtStamp(t.completedAt).split(',')[0])}</span>` : ''}
+          ${t.dueDate ? `<span class="vc-faint">· Due ${escapeHtml(t.dueDate)}</span>` : ''}
+        </div>
+        <p class="vc-faint" style="margin:8px 0 0;">${t.createdBy ? 'Created by '+escapeHtml(t.createdBy)+' · ' : ''}Scheduled ${escapeHtml(dayLbl)}</p>
+        <div class="vc-ro">Read-only view. Open the task on the Board to change it.</div>
+        ${t.deletedAt ? `<div class="vc-ro" style="background:var(--danger);color:#fff;margin-top:6px;">This task is in the Trash.</div>` : ''}
+
+        <div class="vc-stats">
+          <div><span>Time worked</span><b class="serif">${escapeHtml(fmtWorked(t.timer.elapsed))}</b></div>
+          <div><span>Time suspended</span><b class="serif">${t.suspendedMs>0 ? escapeHtml(fmtWorked(t.suspendedMs)) : 'None'}</b></div>
+        </div>
+
+        ${project ? `<div class="section-label">Project / Milestone</div><div class="vc-body">${escapeHtml(project.name)} <span class="vc-faint">&rsaquo;</span> ${escapeHtml(ms.name)}</div>` : ''}
+
+        ${shares.length ? `<div class="section-label">Shared with</div><div class="vc-chips">${shares.map(x=>`<span>${escapeHtml(x.name)}</span>`).join('')}</div>` : ''}
+
+        ${t.subtasks.length ? `<div class="section-label">Subtasks (${subDone}/${t.subtasks.length})</div>
+          ${t.subtasks.map(sb2=>`<div class="vc-sub ${sb2.done?'done':''}"><span class="vc-box ${sb2.done?'on':''}" aria-hidden="true">${sb2.done?'&check;':''}</span><span>${escapeHtml(sb2.text)}</span></div>`).join('')}` : ''}
+
+        ${t.notes && t.notes.trim() ? `<div class="section-label">Notes</div><div class="vc-notes">${escapeHtml(t.notes)}</div>` : ''}
+
+        ${files.length ? `<div class="section-label">Attachments <span class="att-count">&middot; ${files.length}</span></div>
+          <div class="att-grid">${files.map(a=>renderAttTile(t,a,true)).join('')}</div>` : ''}
+
+        <div class="section-label">Timeline</div>
+        <div class="vc-tl">
+          ${timeline.map(e=>{
+            const st = TL_STYLE[e.kind];
+            return `<div class="ev ${st.cls}"><i></i><div><b>${st.label}</b>${e.who ? ' by '+escapeHtml(e.who) : ''}${e.note ? ' '+escapeHtml(e.note) : ''}</div>${e.reason ? `<div class="why">“${escapeHtml(e.reason)}”</div>` : ''}<div class="vc-faint">${escapeHtml(fmtStamp(e.ts))}</div></div>`;
+          }).join('')}
+        </div>
+      </div>
+    </div>`;
+  }
+  document.addEventListener('keydown', e=>{ if(e.key==='Escape' && viewTaskId){ viewTaskId=null; render(); } });
 
   /* ---------------- Trash ---------------- */
   function renderTrash(){
@@ -3528,6 +3671,11 @@
     if(dueClearBtn) dueClearBtn.addEventListener('click', ()=>{ addTaskDueDate=null; keepDueOpen=true; render(); });
 
     app.querySelectorAll('[data-open]').forEach(b=>b.addEventListener('click', ()=>{ openTaskId=b.dataset.open; editingSubtaskKey=null; dueDropdownOpen=false; taskLinkProjectId=null; render(); }));
+    app.querySelectorAll('[data-view-task]').forEach(b=>b.addEventListener('click', ()=>{ viewTaskId=b.dataset.viewTask; render(); }));
+    const viewOverlay = app.querySelector('[data-view-overlay]');
+    if(viewOverlay) viewOverlay.addEventListener('click', e=>{ if(e.target===viewOverlay){ viewTaskId=null; render(); } });
+    const viewClose = app.querySelector('[data-view-close]');
+    if(viewClose){ viewClose.addEventListener('click', ()=>{ viewTaskId=null; render(); }); viewClose.focus({preventScroll:true}); }
     const overlay = app.querySelector('[data-close-overlay]');
     if(overlay){
       overlay.addEventListener('click', e=>{ if(e.target===overlay){ openTaskId=null; editingSubtaskKey=null; taskLinkProjectId=null; render(); } });
